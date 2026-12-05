@@ -1,22 +1,19 @@
 """Privilege-escalation detection from the effective grants of each principal.
 
-An action counts as granted only through an ``Allow`` statement that applies to all
-resources (``"*"`` in Resource, or any NotResource), via ``Action`` patterns or
-``NotAction``. A ``Deny`` removes it only when it lists ``"*"`` as a resource and has no
-Condition. Grants scoped to specific resources are intentionally ignored (documented
-limitation); permission boundaries, SCPs and Allow-statement conditions are not evaluated.
+An action counts as granted only when ``EffectiveGrants`` reports it on all resources
+(``ResourceScope.ALL_RESOURCES``). Grant and Deny semantics live in ``grants.py`` and
+ADR-0001. Grants scoped to specific resources are intentionally ignored (documented limitation).
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
-from iam_audit.analyzers.grants import statement_covers_action
-from iam_audit.analyzers.permissions import _applies_to_all_resources, _grants_all_actions
-from iam_audit.models import Finding, FindingCategory, IAMUser, Severity
+from iam_audit.analyzers.grants import EffectiveGrants, ResourceScope
+from iam_audit.models import Finding, FindingCategory, Severity
 
 if TYPE_CHECKING:
-    from iam_audit.models import PolicyStatement, Principal
+    from iam_audit.models import Principal
     from iam_audit.pipeline import AuditContext
 
 
@@ -148,58 +145,14 @@ RULES: tuple[PrivescRule, ...] = (
 )
 
 
-class _Source(NamedTuple):
-    """A statement together with the name of the policy it came from."""
-
-    policy_name: str
-    statement: PolicyStatement
-
-
-def _sources(principal: Principal) -> list[_Source]:
-    """Statements of managed, inline and (for users) group policies."""
-    sources = [_Source(p.name, s) for p in principal.attached_policies for s in p.document.statements]
-    sources += [_Source(p.name, s) for p in principal.inline_policies for s in p.document.statements]
-    if isinstance(principal, IAMUser):
-        sources += [_Source(p.name, s) for p in principal.group_policies for s in p.document.statements]
-    return sources
-
-
-def _is_effective_deny(statement: PolicyStatement) -> bool:
-    """An unconditional Deny that explicitly lists "*" as a resource always applies."""
-    return statement.effect == "Deny" and "*" in statement.resources and not statement.conditions
-
-
-def _granting_policies(sources: list[_Source], action: str) -> set[str]:
-    """Names of policies granting ``action`` on all resources; empty if denied or not granted."""
-    if any(_is_effective_deny(s.statement) and statement_covers_action(s.statement, action) for s in sources):
-        return set()
-    return {
-        s.policy_name
-        for s in sources
-        if s.statement.effect == "Allow"
-        and _applies_to_all_resources(s.statement)
-        and statement_covers_action(s.statement, action)
-    }
-
-
-def _is_full_admin(sources: list[_Source]) -> bool:
-    """True if the principal has Allow * on all resources and no unconditional Deny narrows it."""
-    has_allow = any(
-        s.statement.effect == "Allow" and _grants_all_actions(s.statement) and _applies_to_all_resources(s.statement)
-        for s in sources
-    )
-    return has_allow and not any(_is_effective_deny(s.statement) for s in sources)
-
-
-def _match_rule(sources: list[_Source], rule: PrivescRule, cache: dict[str, set[str]]) -> set[str] | None:
+def _match_rule(grants: EffectiveGrants, rule: PrivescRule) -> set[str] | None:
     """Return the granting policy names if every required action is granted, else None."""
     policies: set[str] = set()
     for action in rule.required_actions:
-        if action not in cache:
-            cache[action] = _granting_policies(sources, action)
-        if not cache[action]:
+        granting = grants.granting_policies(action, ResourceScope.ALL_RESOURCES)
+        if not granting:
             return None
-        policies |= cache[action]
+        policies |= granting
     return policies
 
 
@@ -226,12 +179,11 @@ def analyze_privilege_escalation(principals: list[Principal]) -> list[Finding]:
     """Return one finding per principal per escalation rule fully granted on all resources."""
     findings: list[Finding] = []
     for principal in principals:
-        sources = _sources(principal)
-        if not sources or _is_full_admin(sources):
+        grants = EffectiveGrants.of(principal)
+        if grants.is_full_admin():
             continue
-        cache: dict[str, set[str]] = {}
         for rule in RULES:
-            policies = _match_rule(sources, rule, cache)
+            policies = _match_rule(grants, rule)
             if policies is not None:
                 findings.append(_finding(principal, rule, policies))
     return findings

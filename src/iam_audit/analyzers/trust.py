@@ -12,9 +12,9 @@ import argparse
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Any
 
+from iam_audit.analyzers.grants import statement_matches_action
 from iam_audit.models import Finding, FindingCategory, IAMRole, PolicyStatement, Severity
 
 if TYPE_CHECKING:
@@ -93,18 +93,7 @@ def normalize_conditions(conditions: dict[str, Any] | None) -> dict[str, list[st
 
 def grants_assume(statement: PolicyStatement) -> bool:
     """True if an ``Allow`` statement grants an assume action (via Action or NotAction)."""
-    if statement.effect != "Allow":
-        return False
-    if statement.not_actions:
-        return any(
-            not any(fnmatchcase(action, pattern.lower()) for pattern in statement.not_actions)
-            for action in ASSUME_ACTIONS
-        )
-    return any(
-        fnmatchcase(action, pattern.lower())
-        for pattern in statement.actions
-        for action in ASSUME_ACTIONS
-    )
+    return statement.effect == "Allow" and any(statement_matches_action(statement, action) for action in ASSUME_ACTIONS)
 
 
 def _federated(view: StatementView) -> list[str]:

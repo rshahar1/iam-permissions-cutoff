@@ -9,7 +9,7 @@ A CLI tool to audit AWS IAM roles and users for over-provisioning. It identifies
 
 - **Dormancy detection** — flags roles and users with no activity beyond a configurable threshold (default: 90 days), including entities that have never been used (new principals get a grace period equal to the threshold, measured from creation)
 - **Permission analysis** — detects wildcard actions (`*`), wildcard resources (`*`), and broad service-level wildcards (e.g., `s3:*`) across inline, managed, and group policies. Notes the presence of Deny statements that may restrict effective permissions
-- **Unused permission analysis** — uses AWS Access Advisor (action-level granularity) to identify granted permissions that have never been exercised, with wildcard expansion via a bundled IAM actions map
+- **Unused permission analysis** — uses AWS Access Advisor (action-level granularity) to identify granted permissions that have never been exercised, with wildcard expansion via a bundled IAM actions map. Actions removed by an unconditional `Deny` on `*` are not reported as unused
 - **Consolidated reporting** — combines all findings into a single report in text (table), JSON, or **HTML** format
 - **HTML reports** — self-contained, static HTML files with collapsible category sections, severity color-coding, summary badges, and print-friendly styling. No JavaScript required
 - **Scoped audits** — filter by IAM path prefix, name glob pattern, or resource tags (AND-combined)
@@ -352,6 +352,7 @@ src/iam_audit/
 │   └── access_advisor.py  # Concurrent Access Advisor collection (ThreadPoolExecutor)
 ├── analyzers/
 │   ├── dormancy.py        # Last-activity threshold analysis
+│   ├── grants.py          # Effective Grants: shared grant and Deny evaluation
 │   ├── permissions.py     # Wildcard/broad policy detection with Deny awareness
 │   ├── credentials.py     # Root, MFA, access key and password hygiene rules
 │   └── unused.py          # Unused permission detection via Access Advisor + wildcard expansion
@@ -370,7 +371,7 @@ src/iam_audit/
 - **Service-linked roles** — always labeled and excluded from deletion recommendations regardless of dormancy status.
 - **Unused actions are limited to what Access Advisor tracks** — action-level findings only cover actions AWS Access Advisor reports in `TrackedActionsLastAccessed`; granted actions it does not track (for example most S3 data-plane actions such as `s3:GetObject`) are never reported as unused.
 - **AWS-managed policies are always analyzed** — `--include-aws-managed` only widens which *principals* are scanned. An AWS-managed policy (e.g., `AdministratorAccess`) attached to your own role or user is still flagged, with `policy_is_aws_managed: true` in the finding metadata.
-- **Deny statements** — noted in findings metadata but do not alter severity ratings (effective permissions may be narrower than reported).
+- **Deny statements** — permission (statement-breadth) findings only note Deny statements in metadata and keep their severity. Privilege-escalation and unused-permission checks apply one Deny rule: only an unconditional `Deny` (no `Condition`) whose `Resource` includes `*` removes a grant, so those actions are not reported as escalation paths or unused. Conditional or resource-scoped Denies are not evaluated, and conditions on `Allow` statements are not evaluated either (see [ADR-0001](docs/adr/0001-only-unconditional-star-deny-removes-a-grant.md)).
 - **Read-only** — the tool never modifies, deletes, or remediates any AWS resource.
 
 ## Contributing

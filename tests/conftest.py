@@ -59,6 +59,7 @@ def make_user(
     tags: dict[str, str] | None = None,
     attached_policies: list[AttachedPolicy] | None = None,
     inline_policies: list[InlinePolicy] | None = None,
+    group_policies: list[AttachedPolicy] | None = None,
 ) -> IAMUser:
     now = datetime.now(UTC)
     pwd = now - timedelta(days=days_since_password) if days_since_password is not None else None
@@ -75,6 +76,7 @@ def make_user(
         tags=tags or {},
         attached_policies=attached_policies or [],
         inline_policies=inline_policies or [],
+        group_policies=group_policies or [],
     )
 
 

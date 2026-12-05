@@ -1,29 +1,15 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
-from iam_audit.models import (
-    Finding,
-    FindingCategory,
-    IAMUser,
-    PolicyStatement,
-    Principal,
-    Severity,
-)
+from iam_audit.analyzers.grants import applies_to_all_resources, grants_all_actions, identity_statements
+from iam_audit.models import Finding, FindingCategory, Severity
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-_ALL_ACTIONS = frozenset({"*", "*:*"})
-
-
-class _PolicyEntry(NamedTuple):
-    """A single statement together with the policy it came from."""
-
-    policy_name: str
-    policy_type: str
-    is_aws_managed: bool
-    statement: PolicyStatement
+    from iam_audit.analyzers.grants import SourcedStatement
+    from iam_audit.models import PolicyStatement, Principal
 
 
 def _is_service_wildcard(action: str) -> bool:
@@ -38,23 +24,13 @@ def _is_wildcardish_action(action: str) -> bool:
     return "*" in parts[1] or "?" in parts[1]
 
 
-def _grants_all_actions(statement: PolicyStatement) -> bool:
-    """True when any action element is a full wildcard ("*" or "*:*")."""
-    return any(a in _ALL_ACTIONS for a in statement.actions)
-
-
-def _applies_to_all_resources(statement: PolicyStatement) -> bool:
-    """True when any resource is "*" or the statement uses NotResource (all-except)."""
-    return "*" in statement.resources or bool(statement.not_resources)
-
-
 def _classify_statement(statement: PolicyStatement) -> Severity | None:
     """Return the risk severity of an Allow statement, or None if it is not overly permissive."""
     if statement.effect != "Allow":
         return None
     actions = statement.actions
-    resources_all = _applies_to_all_resources(statement)
-    if _grants_all_actions(statement):
+    resources_all = applies_to_all_resources(statement)
+    if grants_all_actions(statement):
         return Severity.CRITICAL if resources_all else Severity.HIGH
     if statement.not_actions:
         return Severity.HIGH if resources_all else Severity.MEDIUM
@@ -88,7 +64,7 @@ def _recommendation_for_severity(severity: Severity) -> str:
     return ""
 
 
-def _recommendation_for(entry: _PolicyEntry, severity: Severity) -> str:
+def _recommendation_for(entry: SourcedStatement, severity: Severity) -> str:
     """Build a recommendation tailored to the statement shape and policy ownership."""
     if entry.statement.not_actions:
         base = (
@@ -105,20 +81,7 @@ def _recommendation_for(entry: _PolicyEntry, severity: Severity) -> str:
     return base
 
 
-def _iterate_policies(principal: Principal) -> Iterable[_PolicyEntry]:
-    for ap in principal.attached_policies:
-        for stmt in ap.document.statements:
-            yield _PolicyEntry(ap.name, "managed", ap.is_aws_managed, stmt)
-    for ip in principal.inline_policies:
-        for stmt in ip.document.statements:
-            yield _PolicyEntry(ip.name, "inline", False, stmt)
-    if isinstance(principal, IAMUser):
-        for gp in principal.group_policies:
-            for stmt in gp.document.statements:
-                yield _PolicyEntry(gp.name, "group", gp.is_aws_managed, stmt)
-
-
-def _has_deny_statements(policies: list[_PolicyEntry]) -> bool:
+def _has_deny_statements(policies: list[SourcedStatement]) -> bool:
     return any(entry.statement.effect == "Deny" for entry in policies)
 
 
@@ -140,7 +103,7 @@ def _no_policies_finding(principal: Principal) -> Finding:
 
 
 def _statement_finding(
-    principal: Principal, entry: _PolicyEntry, severity: Severity, deny_present: bool
+    principal: Principal, entry: SourcedStatement, severity: Severity, deny_present: bool
 ) -> Finding:
     stmt = entry.statement
     meta: dict[str, object] = {
@@ -176,7 +139,7 @@ def analyze_permissions(principals: Iterable[Principal]) -> list[Finding]:
     """Flag overly permissive Allow statements across managed, inline and group policies."""
     findings: list[Finding] = []
     for principal in principals:
-        policies = list(_iterate_policies(principal))
+        policies = list(identity_statements(principal))
         if not policies:
             findings.append(_no_policies_finding(principal))
             continue
