@@ -71,7 +71,7 @@ Analyzers and finding categories (`FindingCategory`):
 | `analyzers/credentials.py` | `credential` | Rules CRED-001..CRED-008 from the credential report |
 | `analyzers/trust.py` | `trust_policy` | Rules TRUST-001..TRUST-009 on role trust policies |
 
-`analyzers/grants.py` holds shared statement-level helpers (which actions a statement allows or denies).
+Effective Grants (`analyzers/grants.py`) is the only place that walks a principal's policies and decides grants (`EffectiveGrants.of(principal, catalog)`, `granting_policies`, `granted_services`, `is_full_admin`, plus statement helpers); new checks must use it instead of re-implementing Action/NotAction/Deny logic. `GLOSSARY.md` defines the domain terms and `docs/adr/` records decisions not to re-litigate.
 
 Adding a new check (documented in the `pipeline.py` module docstring; reporters and `cli.py` need no edits):
 
@@ -155,6 +155,6 @@ Adding a new check (documented in the `pipeline.py` module docstring; reporters 
 - Python 3.12+ with boto3 (AWS SDK); everything else from the stdlib. Dev: pytest, pytest-cov, moto, ruff, mypy, boto3-stubs, pip-audit.
 
 ## Recent Changes
+- 018-effective-grants: one Effective Grants module shared by privesc, unused, permissions and trust; one Deny rule (ADR-0001); GLOSSARY.md and docs/adr/ added.
 - 017-public-release-hardening: LICENSE (MIT), SECURITY.md, CONTRIBUTING.md, CODEOWNERS, PR/issue templates, Dependabot; ruleset definitions and a post-publication settings runbook.
 - 013-readme-example-images: README shows real text/HTML report images; examples/ and docs/images/ regenerated from the emulator.
-- 012-smoke-new-checks: emulator smoke test extended to the trust-policy, privilege-escalation and credential-report checks.

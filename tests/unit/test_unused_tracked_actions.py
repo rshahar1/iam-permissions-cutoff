@@ -8,6 +8,9 @@ from iam_audit.analyzers.unused import analyze_unused_permissions
 from iam_audit.models import (
     ActionLastAccessed,
     FindingCategory,
+    IAMRole,
+    PolicyDocument,
+    PolicyStatement,
     ServiceLastAccessedRecord,
 )
 from tests.conftest import make_attached_policy, make_policy_document, make_role, make_user
@@ -119,3 +122,39 @@ def test_square_bracket_in_granted_pattern_is_matched_literally_not_as_char_clas
     role = _role(actions=["s3:[CD]*Bucket"], resources=["*"])
     findings = _run(role, [_record("s3", {"CreateBucket": None, "DeleteBucket": None})])
     assert findings == []
+
+
+def _role_with_statements(*statements: PolicyStatement) -> IAMRole:
+    document = PolicyDocument("2012-10-17", list(statements))
+    return make_role(attached_policies=[make_attached_policy(document=document)])
+
+
+def test_unused_skips_action_removed_by_unconditional_deny() -> None:
+    role = _role_with_statements(
+        PolicyStatement(effect="Allow", actions=["s3:*"], resources=["*"]),
+        PolicyStatement(effect="Deny", actions=["s3:DeleteBucket"], resources=["*"]),
+    )
+    findings = _run(role, [_record("s3", {"CreateBucket": None, "DeleteBucket": None})])
+    assert len(findings) == 1
+    assert findings[0].metadata["unused_actions"] == ["CreateBucket"]
+
+
+def test_unused_still_reports_action_under_conditional_deny() -> None:
+    role = _role_with_statements(
+        PolicyStatement(effect="Allow", actions=["s3:*"], resources=["*"]),
+        PolicyStatement(
+            effect="Deny", actions=["s3:DeleteBucket"], resources=["*"],
+            conditions={"Bool": {"aws:MultiFactorAuthPresent": "false"}},
+        ),
+    )
+    findings = _run(role, [_record("s3", {"CreateBucket": None, "DeleteBucket": None})])
+    assert findings[0].metadata["unused_actions"] == ["CreateBucket", "DeleteBucket"]
+
+
+def test_unused_skips_never_accessed_service_removed_by_unconditional_deny() -> None:
+    role = _role_with_statements(
+        PolicyStatement(effect="Allow", actions=["s3:*", "ec2:*"], resources=["*"]),
+        PolicyStatement(effect="Deny", actions=["s3:*"], resources=["*"]),
+    )
+    services = {f.metadata["service_namespace"] for f in _run(role, [])}
+    assert services == {"ec2"}

@@ -283,6 +283,10 @@ def test_finding_metadata_has_rule_sid_principal_and_condition_keys() -> None:
     assert finding.principal_type == "role"
 
 
+def test_square_bracket_in_assume_action_is_matched_literally() -> None:
+    assert _analyze([_stmt({"AWS": "*"}, action="sts:Assume[Rr]ole")]) == []
+
+
 # --- check entry point and CLI flag -----------------------------------------
 
 def _ctx(options: argparse.Namespace, principals: list) -> AuditContext:
